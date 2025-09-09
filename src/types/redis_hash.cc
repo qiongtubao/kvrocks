@@ -241,58 +241,58 @@ rocksdb::Status Hash::Delete(engine::Context &ctx, const Slice &user_key, const 
 rocksdb::Status Hash::MSet(engine::Context &ctx, const Slice &user_key, const std::vector<FieldValue> &field_values,
                            bool nx, uint64_t *added_cnt, uint64_t expire) {
   *added_cnt = 0;
-  std::string ns_key = AppendNamespacePrefix(user_key);
+  std::string ns_key = AppendNamespacePrefix(user_key); /*前缀命名空间*/
 
   HashMetadata metadata;
-  rocksdb::Status s = GetMetadata(ctx, ns_key, &metadata);
+  rocksdb::Status s = GetMetadata(ctx, ns_key, &metadata); /*获得数据meta （key， 版本 过期时间）*/
   if (!s.ok() && !s.IsNotFound()) return s;
   bool ttl_updated = false;
-  if (expire > 0 && metadata.expire != expire) {
-    metadata.expire = expire;
+  if (expire > 0 && metadata.expire != expire) { /*过期时间 > 0 且不等于meta里的过期时间 */
+    metadata.expire = expire;                   /*设置meta里的过期时间为当前过期时间*/
     ttl_updated = true;
   }
   int added = 0;
-  auto batch = storage_->GetWriteBatchBase();
-  WriteBatchLogData log_data(kRedisHash);
-  s = batch->PutLogData(log_data.Encode());
+  auto batch = storage_->GetWriteBatchBase(); /*批量写入*/
+  WriteBatchLogData log_data(kRedisHash);     /*操作类型日志 用于wal回放或复制*/
+  s = batch->PutLogData(log_data.Encode());   /*将命令语义记录进wal 保证崩溃恢复一致*/
   if (!s.ok()) return s;
-  std::unordered_set<std::string_view> field_set;
+  std::unordered_set<std::string_view> field_set; /*去重*/
   for (auto it = field_values.rbegin(); it != field_values.rend(); it++) {
-    if (!field_set.insert(it->field).second) {
+    if (!field_set.insert(it->field).second) {  /*从后往前加，如果遇到相同子key 跳过*/
       continue;
     }
 
     bool exists = false;
-    std::string sub_key = InternalKey(ns_key, it->field, metadata.version, storage_->IsSlotIdEncoded()).Encode();
+    std::string sub_key = InternalKey(ns_key, it->field, metadata.version, storage_->IsSlotIdEncoded()).Encode(); /*key + subkey + 版本 + 类型*/
 
-    if (metadata.size > 0) {
+    if (metadata.size > 0) { /*如果原来有数据就先查一下子key是否存在*/
       std::string field_value;
-      s = storage_->Get(ctx, ctx.GetReadOptions(), sub_key, &field_value);
-      if (!s.ok() && !s.IsNotFound()) return s;
+      s = storage_->Get(ctx, ctx.GetReadOptions(), sub_key, &field_value); /*查一下*/
+      if (!s.ok() && !s.IsNotFound()) return s; /*异常非未找到key 跳出*/
 
-      if (s.ok()) {
-        if (nx || field_value == it->value) continue;
+      if (s.ok()) { /*数据存在*/
+        if (nx || field_value == it->value) continue; /*值和当前相同 或者标记存在才添加  跳过*/
 
         exists = true;
       }
     }
 
-    if (!exists) added++;
+    if (!exists) added++; /*新加数据*/
 
-    s = batch->Put(sub_key, it->value);
+    s = batch->Put(sub_key, it->value); /*批量中追加key和value*/
     if (!s.ok()) return s;
   }
 
-  if (added > 0 || ttl_updated) {
+  if (added > 0 || ttl_updated) { /*个数增加或者过期时间更新  需要更新meta*/
     *added_cnt = added;
-    metadata.size += added;
+    metadata.size += added;/*增加子key个数*/
     std::string bytes;
-    metadata.Encode(&bytes);
-    s = batch->Put(metadata_cf_handle_, ns_key, bytes);
+    metadata.Encode(&bytes);  /*meta value编码*/
+    s = batch->Put(metadata_cf_handle_, ns_key, bytes); /*添加更新meta行为*/
     if (!s.ok()) return s;
   }
 
-  return storage_->Write(ctx, storage_->DefaultWriteOptions(), batch->GetWriteBatch());
+  return storage_->Write(ctx, storage_->DefaultWriteOptions(), batch->GetWriteBatch()); /*批量执行写入*/
 }
 
 rocksdb::Status Hash::RangeByLex(engine::Context &ctx, const Slice &user_key, const RangeLexSpec &spec,

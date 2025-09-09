@@ -262,7 +262,7 @@ class CommandHMSet : public Commander {
 class CommandHSetExpire : public Commander {
  public:
   Status Parse(const std::vector<std::string> &args) override {
-    ttl_ = GET_OR_RET(ParseInt<uint64_t>(args[2], 10));
+    ttl_ = GET_OR_RET(ParseInt<uint64_t>(args[2], 10)); /*hsetexpire key ttl subkey1 subkey2*/
     if ((args.size() - 3) % 2 != 0) {
       return {Status::RedisParseErr, "Invalid number of arguments: field-value pairs must be complete"};
     }
